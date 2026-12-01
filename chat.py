@@ -216,6 +216,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('message', nargs='?')
     args = parser.parse_args()
+
+    try:
+        repo = git.Repo(".")
+        root = repo.working_tree_dir
+    except git.exc.InvalidGitRepositoryError:
+        root = None
+
+    if root is None or Path(root).resolve() != Path.cwd().resolve():
+        print("Error: start chat at the root of a Git repository.")
+        return
+
     if args.message:
         print(Chat().send_message(args.message))
     else:
