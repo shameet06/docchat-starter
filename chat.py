@@ -10,8 +10,14 @@ from tools.calculate import calculate
 from tools.ls import ls
 from tools.cat import cat
 from tools.grep import grep
+from pathlib import Path
+import git
+from tools.doctests import doctests
+from tools.write_file import write_file
+from tools.write_files import write_files
+from tools.rm import rm
 
-functions = {'calculate': calculate, 'ls': ls, 'cat': cat, 'grep': grep}
+functions = {"calculate": calculate, "ls": ls, "cat": cat,"grep": grep, "doctests": doctests, "write_file": write_file,  "write_files": write_files, "rm": rm,}
 tool_specs = [
     {'type': 'function', 'function': {
         'name': 'calculate', 'description': 'Evaluate an arithmetic expression.',
@@ -30,7 +36,80 @@ tool_specs = [
             'regex': {'type': 'string'}, 'path': {'type': 'string'}},
             'required': ['regex', 'path']}}},
 ]
+text = {"type": "string"}
 
+tool_specs.append({
+    "type": "function",
+    "function": {
+        "name": "doctests",
+        "description": "Run the doctests in a Python file.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": text,
+            },
+            "required": ["path"],
+        },
+    },
+})
+
+tool_specs.append({
+    "type": "function",
+    "function": {
+        "name": "write_file",
+        "description": "Write one file and commit the change.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": text,
+                "contents": text,
+                "commit_message": text,
+            },
+            "required": ["path", "contents", "commit_message"],
+        },
+    },
+})
+
+tool_specs.append({
+    "type": "function",
+    "function": {
+        "name": "write_files",
+        "description": "Write several files in one commit.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "files": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "path": text,
+                            "contents": text,
+                        },
+                        "required": ["path", "contents"],
+                    },
+                },
+                "commit_message": text,
+            },
+            "required": ["files", "commit_message"],
+        },
+    },
+})
+
+tool_specs.append({
+    "type": "function",
+    "function": {
+        "name": "rm",
+        "description": "Delete files matching a path or glob.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "path": text,
+            },
+            "required": ["path"],
+        },
+    },
+})
 
 class Chat:
     """Keep the history, including tool requests and results.
@@ -53,6 +132,20 @@ class Chat:
     def __init__(self):
         """Start an empty conversation; see the class example."""
         self.messages = []
+        try:
+            repo = git.Repo(".")
+            self.at_root = (
+                repo.working_tree_dir is not None
+                and Path(repo.working_tree_dir).resolve() == Path.cwd().resolve()
+            )
+        except git.exc.InvalidGitRepositoryError:
+            self.at_root = False
+
+        if self.at_root and Path("AGENTS.md").is_file():
+            self.messages.append({
+                "role": "system",
+                "content": cat("AGENTS.md"),
+            })
 
     def send_message(self, text):
         """Run tool requests until the model answers; see the class example."""
@@ -70,9 +163,10 @@ class Chat:
                 return message.content
             for call in message.tool_calls:
                 try:
+                    name = call.function.name
                     arguments = json.loads(call.function.arguments)
-                    result = functions[call.function.name](**arguments)
-                except (KeyError, ValueError, TypeError, OSError) as error:
+                    result = functions[name](**arguments)
+                except (KeyError, ValueError, TypeError, OSError, git.exc.GitError) as error:
                     result = f'Tool error: {error}'
                 self.messages.append({
                     'role': 'tool', 'tool_call_id': call.id, 'content': str(result),
@@ -96,6 +190,8 @@ def repl():
             if text.startswith('/'):
                 name, *arguments = shlex.split(text[1:])
                 try:
+                    if name == "write_files" and arguments:
+                        arguments[0] = json.loads(arguments[0])
                     result = functions[name](*arguments)
                 except (KeyError, ValueError, TypeError, OSError) as error:
                     result = f'Tool error: {error}'
